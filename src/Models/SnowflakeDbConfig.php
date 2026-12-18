@@ -11,7 +11,7 @@ use DreamFactory\Core\SqlDb\Models\BaseSqlDbConfig;
  */
 class SnowflakeDbConfig extends BaseSqlDbConfig
 {
-    protected $appends = ['hostname', 'account', 'username', 'password', 'key', 'passcode', 'database', 'warehouse', 'schema', 'role'];
+    protected $appends = ['hostname', 'account', 'username', 'password', 'key', 'passcode', 'database', 'warehouse', 'schema', 'role', 'request_overrides', 'function_schemas'];
 
     protected $encrypted = ['username', 'password', 'key', 'passcode'];
 
@@ -19,7 +19,7 @@ class SnowflakeDbConfig extends BaseSqlDbConfig
 
     protected function getConnectionFields()
     {
-        return ['hostname', 'account', 'username', 'password', 'key', 'passcode', 'database', 'warehouse', 'schema', 'role'];
+        return ['hostname', 'account', 'username', 'password', 'key', 'passcode', 'database', 'warehouse', 'schema', 'role', 'request_overrides', 'function_schemas'];
     }
 
     public static function getDriverName()
@@ -95,6 +95,35 @@ class SnowflakeDbConfig extends BaseSqlDbConfig
                 'type' => 'string',
                 'description' => 'Leave blank to work with the default schema ' .
                     'or type in a specific schema to use for this service.'
+            ],
+            [
+                'name' => 'request_overrides',
+                'label' => 'Request Overrides',
+                'type' => 'multi_picklist',
+                'columns' => 3,
+                'legend' => 'Settings a request can choose',
+                'description' => 'Connection settings that a request can choose, with a header or query parameter ' .
+                    'of the same name (for example a "warehouse" header). Leave empty to always connect with the ' .
+                    'settings above. Database, schema, warehouse and role values must be Snowflake identifiers ' .
+                    '(letters, digits, _ and $). Username and Password: a request sends both "username" and ' .
+                    '"password" headers and the service signs in with them in place of the configured user and key. ' .
+                    'Hostname, account and the private key always come from the settings above.',
+                'values' => [
+                    ['label' => 'Database', 'name' => 'database'],
+                    ['label' => 'Schema', 'name' => 'schema'],
+                    ['label' => 'Warehouse', 'name' => 'warehouse'],
+                    ['label' => 'Role', 'name' => 'role'],
+                    ['label' => 'Username and Password', 'name' => 'credentials'],
+                ],
+            ],
+            [
+                'name' => 'function_schemas',
+                'label' => 'Function Schemas',
+                'type' => 'string',
+                'description' => 'Other schemas whose functions can be called on _func with the X-Database-Name and ' .
+                    'X-Schema-Name headers, as a comma-separated list of DATABASE.SCHEMA (for example ' .
+                    'SNOWFLAKE.CORTEX for Snowflake Cortex functions). Leave empty to call only the functions ' .
+                    'of the schema above.'
             ]
         ];
         return $defaults;
