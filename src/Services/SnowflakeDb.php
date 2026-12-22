@@ -9,6 +9,7 @@ use DreamFactory\Core\Snowflake\Resources\SnowflakeTable as Table;
 use DreamFactory\Core\SqlDb\Services\SqlDb;
 use DreamFactory\Core\SqlDb\Resources\StoredProcedure;
 use DreamFactory\Core\SqlDb\Resources\StoredFunction;
+use DreamFactory\Core\Utility\ScriptingSetting;
 use Arr;
 
 /**
@@ -49,9 +50,15 @@ class SnowflakeDb extends SqlDb
         return sha1(serialize($parts)) . ':';
     }
 
+    /**
+     * Connection values that are written into the connection string as they are.
+     */
+    const CONNECTION_STRING_FIELDS = ['hostname', 'account', 'database', 'schema', 'warehouse', 'role'];
+
     public static function adaptConfig(array &$config)
     {
         $config['driver'] = 'snowflake';
+        static::checkConfigAvailable($config);
         
         // Handle key file upload if provided
         if (!empty($config['key']) && is_array($config['key']) && !empty($config['key']['tmp_name'])) {
@@ -60,6 +67,67 @@ class SnowflakeDb extends SqlDb
         }
         
         parent::adaptConfig($config);
+    }
+
+    /**
+     * While all scripting is disabled for this instance, refuses connection values with ';' (which separates settings
+     * in the connection string), a private key file that is not a file in the storage folder, and a private key given
+     * as a file path (key.tmp_name) other than a file uploaded with the current request.
+     *
+     * @param array $config      Service configuration
+     * @param bool  $withLookups Whether the key file may still hold lookup references, as in a configuration being
+     *                           saved
+     *
+     * @throws \DreamFactory\Core\Exceptions\ServiceUnavailableException
+     */
+    public static function checkConfigAvailable(array $config, $withLookups = false)
+    {
+        if (!ScriptingSetting::allDisabled()) {
+            return;
+        }
+
+        foreach (static::CONNECTION_STRING_FIELDS as $field) {
+            $value = $config[$field] ?? null;
+            if (is_scalar($value) && preg_match('/[;\x00]/', (string)$value)) {
+                ScriptingSetting::check("A Snowflake connection value ($field) with ';'", 'Remove it from the value.');
+            }
+        }
+
+        $key = $config['key'] ?? null;
+        $hint = 'Upload the key file, or select a key file in ' . storage_path() . '.';
+        if (is_array($key)) {
+            $upload = $key['tmp_name'] ?? null;
+            if (!empty($upload) && !(is_string($upload) && is_uploaded_file($upload))) {
+                ScriptingSetting::check('A Snowflake private key given as a file path (tmp_name)', $hint);
+            }
+        } elseif (is_string($key) && '' !== trim($key) && !($withLookups && str_contains($key, '{'))) {
+            if (!static::isStoredFile($key)) {
+                ScriptingSetting::check('A Snowflake private key file other than a file in the storage folder', $hint);
+            }
+        }
+    }
+
+    /**
+     * Whether a path names an existing file inside the storage folder, following symbolic links.
+     *
+     * @param string $path
+     *
+     * @return bool
+     */
+    protected static function isStoredFile($path)
+    {
+        $real = realpath($path);
+        if (false === $real || !is_file($real)) {
+            return false;
+        }
+        foreach (array_filter([storage_path(), config('df.storage_path')], 'is_string') as $storage) {
+            $storage = realpath($storage);
+            if (false !== $storage && str_starts_with($real, rtrim($storage, '/') . '/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

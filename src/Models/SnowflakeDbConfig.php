@@ -3,6 +3,7 @@
 namespace DreamFactory\Core\Snowflake\Models;
 
 use DreamFactory\Core\Exceptions\BadRequestException;
+use DreamFactory\Core\Snowflake\Services\SnowflakeDb;
 use DreamFactory\Core\SqlDb\Models\BaseSqlDbConfig;
 
 /**
@@ -16,6 +17,21 @@ class SnowflakeDbConfig extends BaseSqlDbConfig
     protected $encrypted = ['username', 'password', 'key', 'passcode'];
 
     protected $protected = ['password'];
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validate($data, $throwException = true)
+    {
+        $config = [];
+        foreach (array_merge(SnowflakeDb::CONNECTION_STRING_FIELDS, ['key']) as $field) {
+            // connection values, with the key file decrypted
+            $config[$field] = $this->getAttributeFromArray($field);
+        }
+        SnowflakeDb::checkConfigAvailable($config, true);
+
+        return parent::validate($data, $throwException);
+    }
 
     protected function getConnectionFields()
     {

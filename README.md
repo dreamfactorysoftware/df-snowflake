@@ -94,3 +94,15 @@ DreamFactory supports Snowflake's key pair authentication method, which can be m
    - If your private key is encrypted, enter the passphrase in the "Private Key Passphrase" field
 
 For more information about Snowflake key pair authentication, see the [official Snowflake documentation](https://docs.snowflake.com/en/user-guide/key-pair-auth).
+
+## Turning off all scripting
+
+With `DF_SCRIPTING_DISABLE=all` (or `true`, `1`, `yes`, `on`), a Snowflake service:
+
+- does not accept `;` in the hostname, account, database, schema, warehouse or role, since `;` separates settings in
+  the connection string;
+- reads its private key only from a file in the storage folder, as selected or uploaded in the admin interface, and
+  does not accept a key given as a file path (`key.tmp_name`) other than a file uploaded with the request.
+
+Both are checked when the configuration is saved and when the service connects, and answer 503. With the setting
+unset, or naming only some engines, Snowflake services work as before.
