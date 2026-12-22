@@ -20,6 +20,28 @@ use Arr;
 class SnowflakeSchema extends SqlSchema
 {
     /**
+     * DreamFactory request options and connection setting names. Cortex functions take their arguments from the
+     * request (the params payload, or the query parameters of a GET call), and parameters with these names are
+     * left out of the arguments.
+     */
+    const REQUEST_OPTION_NAMES = [
+        'api_key',
+        'session_token',
+        'refresh',
+        'returns',
+        'hostname',
+        'account',
+        'database',
+        'schema',
+        'warehouse',
+        'role',
+        'username',
+        'password',
+        'key',
+        'passcode',
+    ];
+
+    /**
      * Flag to indicate if we're currently processing function parameters that may need JSON encoding
      * @var bool
      */
@@ -118,6 +140,12 @@ class SnowflakeSchema extends SqlSchema
         foreach ($param_schemas as $key => $paramSchema) {
             $paramTypeUpper = strtoupper($paramSchema->paramType);
             if ($paramTypeUpper === 'IN' || $paramTypeUpper === 'INOUT') {
+                if (!static::isParameterName($paramSchema->name)) {
+                    throw new BadRequestException(
+                        'Function parameter names must start with a letter or underscore ' .
+                        'and contain only letters, digits and underscores.'
+                    );
+                }
                 $placeholder = ':' . $paramSchema->name;
 
                 $dbTypeUpper = strtoupper($paramSchema->dbType);
@@ -129,6 +157,42 @@ class SnowflakeSchema extends SqlSchema
             }
         }
         return implode(', ', $paramParts);
+    }
+
+    /**
+     * Whether a name can be used as a named placeholder in a routine statement: a letter or underscore,
+     * then letters, digits or underscores, up to the very end of the value (\z).
+     *
+     * @param mixed $name
+     * @return bool
+     */
+    public static function isParameterName($name)
+    {
+        return is_string($name) && 1 === preg_match('/^[A-Za-z_][A-Za-z0-9_]*\z/', $name);
+    }
+
+    /**
+     * Quotes a simple table name for use in a query, doubling any double quote in the name.
+     *
+     * @param string $name table name
+     * @return string the quoted table name
+     */
+    public function quoteSimpleTableName($name)
+    {
+        return static::LEFT_QUOTE_CHARACTER .
+            str_replace(static::RIGHT_QUOTE_CHARACTER, static::RIGHT_QUOTE_CHARACTER . static::RIGHT_QUOTE_CHARACTER, (string)$name) .
+            static::RIGHT_QUOTE_CHARACTER;
+    }
+
+    /**
+     * Quotes a simple column name for use in a query, doubling any double quote in the name.
+     *
+     * @param string $name column name
+     * @return string the quoted column name
+     */
+    public function quoteSimpleColumnName($name)
+    {
+        return $this->quoteSimpleTableName($name);
     }
 
     /**
@@ -262,11 +326,8 @@ SQL;
         if ($holder instanceof SnowflakeFunctionSchema && !empty($holder->databaseName)) {
             $dbNamePrefix = $this->quoteTableName($holder->databaseName) . '.';
         }
- 
-        // Both {$type} columns and the dbNamePrefix come from non-caller
-        // sources (the holder is hydrated from a prior schema query). The
-        // routine name and schema, however, originate from caller-supplied
-        // route parameters, so they must be parameterized.
+
+        // The routine name and schema are bound as values.
         $sql = <<<MYSQL
 SELECT * FROM {$dbNamePrefix}INFORMATION_SCHEMA.{$type}S WHERE {$type}_NAME = :name AND {$type}_SCHEMA = :schema
 MYSQL;
@@ -277,6 +338,9 @@ MYSQL;
         ];
 
         $rows = $this->connection->select($sql, $bindings);
+        if ($holder instanceof SnowflakeFunctionSchema) {
+            $holder->foundInCatalog = !empty($rows);
+        }
         foreach ($rows as $row) {
             $row = array_change_key_case((array)$row, CASE_UPPER);
             // Snowflake ARGUMENT_SIGNATURE is shaped like "(VARCHAR, INT)";
@@ -457,9 +521,11 @@ SQL;
      */
     protected function getTableConstraints($schema = '')
     {
-        if (is_array($schema)) {
-            $schema = implode("','", $schema);
+        $schemas = array_values((array)$schema);
+        if (empty($schemas)) {
+            $schemas = [''];
         }
+        $placeholders = implode(', ', array_fill(0, count($schemas), '?'));
 
         $this->connection->statement('SHOW PRIMARY KEYS;');
         $this->connection->statement('set pk_id=last_query_id();');
@@ -481,10 +547,10 @@ from table(result_scan(\$pk_id)) as pk
 ) as kcu ON tc.constraint_name = kcu."constraint_name" AND tc.table_schema = kcu."constraint_schema" AND tc.table_name = kcu."table_name"
 LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc ON tc.constraint_schema = rc.constraint_schema AND 
 tc.constraint_name = rc.constraint_name
-WHERE tc.constraint_schema IN ('{$schema}');
+WHERE tc.constraint_schema IN ({$placeholders});
 SQL;
 
-        $results = $this->connection->select($sql);
+        $results = $this->connection->select($sql, $schemas);
         $constraints = [];
         foreach ($results as $row) {
             $row = array_change_key_case((array)$row, CASE_LOWER);
@@ -594,6 +660,10 @@ SQL;
                 // Format: ['param1' => 'value1', 'param2' => 'value2', ...]
                 $paramName = is_string($key) ? $key : 'param' . $position;
                 $paramValue = $param;
+            }
+
+            if (is_string($paramName) && in_array(strtolower($paramName), static::REQUEST_OPTION_NAMES, true)) {
+                continue;
             }
             
             // Determine parameter type based on value

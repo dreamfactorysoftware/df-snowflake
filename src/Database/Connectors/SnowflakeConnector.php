@@ -144,29 +144,29 @@ class SnowflakeConnector extends Connector implements ConnectorInterface
         $dsn = "snowflake:";
 
         if (!empty($hostname)) {
-            $dsn .= "host={$hostname};";
+            $dsn .= 'host=' . $this->escapeDsnValue($hostname) . ';';
         }
 
         if (!empty($account)) {
-            $dsn .= "account={$account};";
+            $dsn .= 'account=' . $this->escapeDsnValue($account) . ';';
         }
 
         if (!empty($database)) {
-            $dsn .= "database={$database};";
+            $dsn .= 'database=' . $this->escapeDsnValue($database) . ';';
         }
 
         if (!empty($schema)) {
-            $dsn .= "schema={$schema};";
+            $dsn .= 'schema=' . $this->escapeDsnValue($schema) . ';';
         } else {
             throw new \InvalidArgumentException("Schema not given, required.");
         }
 
         if (!empty($warehouse)) {
-            $dsn .= "warehouse={$warehouse};";
+            $dsn .= 'warehouse=' . $this->escapeDsnValue($warehouse) . ';';
         }
 
         if (!empty($role)) {
-            $dsn .= "role={$role};";
+            $dsn .= 'role=' . $this->escapeDsnValue($role) . ';';
         }
 
         // Set up key pair authentication if a key is provided
@@ -180,7 +180,6 @@ class SnowflakeConnector extends Connector implements ConnectorInterface
                 throw new \InvalidArgumentException("Private key file not found at: {$key}");
             }
             
-            // Escape special characters in DSN values to prevent injection
             $escapedKeyPath = $this->escapeDsnValue($keyPath);
             $dsn .= "priv_key_file={$escapedKeyPath};";
             
@@ -197,15 +196,14 @@ class SnowflakeConnector extends Connector implements ConnectorInterface
     }
 
     /**
-     * Escape special characters in DSN values to prevent DSN injection.
+     * Write a value into the DSN as literal text. PDO reads a doubled semicolon in a DSN value
+     * as one semicolon, so every character of the value stays part of that value.
      *
-     * @param string $value The value to escape
-     * @return string The escaped value
+     * @param string $value The value to write
+     * @return string The value as written into the DSN
      */
     protected function escapeDsnValue($value)
     {
-        // Escape characters that could be used for DSN injection
-        // Primarily semicolons and equals signs which have special meaning in DSN strings
-        return str_replace([';', '='], ['\\;', '\\='], $value);
+        return str_replace(';', ';;', (string)$value);
     }
 }
