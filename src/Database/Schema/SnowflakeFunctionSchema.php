@@ -18,4 +18,9 @@ class SnowflakeFunctionSchema extends FunctionSchema
      * @var string Original database type for the return value of this routine.
      */
     public $returnDbtype = null;
+
+    /**
+     * @var bool Whether the last parameter lookup found this routine in INFORMATION_SCHEMA.
+     */
+    public $foundInCatalog = false;
 } 

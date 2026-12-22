@@ -2,6 +2,7 @@
 
 namespace DreamFactory\Core\Snowflake\Services;
 
+use DreamFactory\Core\Snowflake\Components\RequestOverrides;
 use DreamFactory\Core\Snowflake\Resources\SnowflakeSchemaResource;
 use DreamFactory\Core\Snowflake\Resources\SnowflakeStoredFunction;
 use DreamFactory\Core\Snowflake\Resources\SnowflakeTable as Table;
@@ -18,12 +19,35 @@ use Arr;
  */
 class SnowflakeDb extends SqlDb
 {
+    /**
+     * Connection settings that decide which objects a connection sees. Table, function and other metadata is
+     * cached separately for each combination of their values.
+     */
+    const CACHE_PREFIX_FIELDS = ['hostname', 'account', 'database', 'schema', 'role', 'username'];
+
     public function __construct($settings = [])
     {
         parent::__construct($settings);
 
-        $prefix = parent::getConfigBasedCachePrefix();
-        $this->setConfigBasedCachePrefix($prefix);
+        RequestOverrides::keepRequestCredentials($this->config, (array)($settings['config'] ?? []));
+        $this->setConfigBasedCachePrefix(static::cachePrefixFor($this->config));
+    }
+
+    /**
+     * Metadata cache prefix for a connection config.
+     *
+     * @param array $config Service config, with any request overrides applied
+     * @return string
+     */
+    protected static function cachePrefixFor(array $config)
+    {
+        $parts = [];
+        foreach (static::CACHE_PREFIX_FIELDS as $field) {
+            $value = $config[$field] ?? '';
+            $parts[] = is_scalar($value) ? (string)$value : '';
+        }
+
+        return sha1(serialize($parts)) . ':';
     }
 
     /**
@@ -282,24 +306,23 @@ class SnowflakeDb extends SqlDb
                 }
             }
         }
+        $newParams = [];
+        foreach (RequestOverrides::allowed($this->config) as $name) {
+            if (RequestOverrides::CREDENTIALS === $name) {
+                $newParams[] = $this->getHeaderPram('username');
+                $newParams[] = $this->getHeaderPram('password');
+            } else {
+                $newParams[] = $this->getHeaderPram($name);
+            }
+        }
+        $functionHeaders = !empty(RequestOverrides::functionSchemas($this->config));
         foreach ($paths as $pkey => $path) {
-            if ($pkey !== '/' && isset($path['get']) && isset($path['get']['parameters'])) {
-                $newParams = [
-                    $this->getHeaderPram('hostname'),
-                    $this->getHeaderPram('account'),
-                    $this->getHeaderPram('username'),
-                    $this->getHeaderPram('password'),
-                    $this->getHeaderPram('key'),
-                    $this->getHeaderPram('passcode'),
-                    $this->getHeaderPram('role'),
-                    $this->getHeaderPram('database'),
-                    $this->getHeaderPram('warehouse'),
-                    $this->getHeaderPram('schema')
-                ];
+            if (!empty($newParams) && $pkey !== '/' && isset($path['get']) && isset($path['get']['parameters'])) {
                 $paths[$pkey]['get']['parameters'] = array_merge($paths[$pkey]['get']['parameters'], $newParams);
+                $path = $paths[$pkey];
             }
             
-            if (strpos($pkey, '/_func/') !== false) {
+            if ($functionHeaders && strpos($pkey, '/_func/') !== false) {
                 if (isset($path['post']['parameters'])) {
                     $path['post']['parameters'][] = $this->getHeaderPram('X-Database-Name', 'Database name for cross-database function calls');
                     $path['post']['parameters'][] = $this->getHeaderPram('X-Schema-Name', 'Schema name for function calls');
@@ -320,6 +343,59 @@ class SnowflakeDb extends SqlDb
     public static function getDriverName()
     {
         return 'snowflake';
+    }
+
+    /**
+     * Whether functions in the given database and schema can be called through this service with the
+     * X-Database-Name and X-Schema-Name headers: the service's own schema, or one listed in its
+     * function_schemas setting (DATABASE.SCHEMA, or SCHEMA for a schema of the service's database).
+     *
+     * @param string|null $database Database name, empty for the service's database
+     * @param string      $schema   Schema name
+     * @return bool
+     */
+    public function allowsFunctionSchema($database, $schema)
+    {
+        $ownDatabase = trim((string)Arr::get($this->config, 'database', ''));
+        $database = empty($database) ? $ownDatabase : (string)$database;
+        $schema = (string)$schema;
+
+        $allowed = [[$ownDatabase, (string)$this->getNamingSchema()]];
+        foreach (RequestOverrides::functionSchemas($this->config) as $entry) {
+            $parts = explode('.', $entry);
+            if (1 === count($parts)) {
+                array_unshift($parts, $ownDatabase);
+            }
+            if (2 === count($parts)) {
+                $allowed[] = $parts;
+            }
+        }
+
+        foreach ($allowed as [$allowedDatabase, $allowedSchema]) {
+            $databaseMatches = ('' === $database)
+                ? ('' === trim($allowedDatabase))
+                : static::sameIdentifier($database, $allowedDatabase);
+            if ($databaseMatches && static::sameIdentifier($schema, $allowedSchema)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a name from a request matches a configured name, written as is or as Snowflake
+     * stores an unquoted name (upper case).
+     *
+     * @param string $requested
+     * @param string $configured
+     * @return bool
+     */
+    protected static function sameIdentifier($requested, $configured)
+    {
+        $configured = trim((string)$configured);
+
+        return ('' !== $configured) && (($requested === $configured) || ($requested === strtoupper($configured)));
     }
 
     public function getResourceHandlers()
